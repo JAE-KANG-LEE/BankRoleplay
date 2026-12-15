@@ -1,0 +1,4 @@
+Django==5.2.19
+whitenoise>=6.8,<7
+gunicorn>=23,<27
+python-dotenv>=1.0,<2

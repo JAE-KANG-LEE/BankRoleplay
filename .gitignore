@@ -1,0 +1,15 @@
+var/
+public/
+.venv/
+__pycache__/
+.env
+
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.sqlite3*
+*.log
+*.py[cod]
+.DS_Store

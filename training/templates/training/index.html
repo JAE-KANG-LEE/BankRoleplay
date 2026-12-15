@@ -1,0 +1,277 @@
+{% load static %}
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>뱅크롤플 · 창구 훈련</title>
+<link rel="stylesheet" href="{% static 'training/desk.css' %}?v=41">
+<link rel="stylesheet" href="{% static 'training/studio.css' %}?v=41">
+<link rel="stylesheet" href="{% static 'training/counter.css' %}?v=49">
+<link rel="preload" href="{% static 'training/fonts/PretendardVariable.subset.woff2' %}" as="font" type="font/woff2" crossorigin>
+</head>
+<body class="{% if classic %}classic{% endif %}">
+{% verbatim %}
+<div id="app" v-cloak>
+<header :class="{'desk-mode':view==='desk'&&active}"><div class="bar">
+ <button class="logo" @click="go('home')"><i class="brand-mark" aria-hidden="true"></i> 뱅크롤플</button>
+ <span class="hud-status" v-if="view==='desk'&&active"><i aria-hidden="true"></i>{{mode(active)}} · {{active.position+1}} / {{active.length}}</span>
+ <span class="hud-engine" v-if="view==='desk'&&active"><span v-if="!aiReady" class="pill">로컬 훈련</span><label v-else><select v-model="ai" :disabled="busy"><option :value="true">AI 대화·힌트·평가</option><option :value="false">로컬 대화·평가</option></select></label></span>
+ <nav><button v-for="[v,title] in nav" :class="{chosen:v===tab}" :aria-current="v===tab?'page':null" @click="go(v)">{{title}}</button></nav>
+ <button class="hud-exit" v-if="view==='desk'&&active" :disabled="busy" @click="go('home')">창구 나가기</button>
+ <button class="login" @click="accountDialog">{{account?account+' · 로그아웃':'로그인'}}</button>
+</div></header>
+<main :class="'view-'+view">
+ <div class="alert" v-if="error" role="alert">{{error}} <button @click="error=''">닫기</button></div>
+ <p v-if="loading" role="status">창구를 준비하고 있어요…</p>
+ <template v-else-if="view==='home'">
+  <section class="hero">
+    <div class="welcome"><span class="live">{{active?'근무 진행 중':'창구 대기 중'}}</span>
+     <h1>{{active?'진행 중인 상담을':'오늘의 창구를'}}<br>{{active?'이어가세요.':'열어보세요.'}}</h1>
+     <p>창구 너머 고객의 이야기를 듣고<br>나만의 말로 상담해 보세요.</p>
+     <button class="solid start" @click="prepare()" :disabled="busy">{{active?'근무 이어가기':'창구 열기'}} <span aria-hidden="true">→</span></button>
+     <button v-if="active" class="soft start" @click="prepare({mode:'shift'})">새 근무 시작</button>
+    </div>
+  </section>
+  <div class="quickbar"><button @click="tutorial">◎　이용 안내</button><button @click="prepare({mode:'demo'})">▷　발표 시연 <small>송금 · 적금 순서 고정</small></button><span>뱅크롤플 은행　 /　 {{account||'게스트'}} 행원</span></div>
+  <section v-if="parked.length" class="panel saved"><h2>보관한 상담 <small>{{parked.length}}건</small></h2><div class="between" v-for="h in parked" :key="h.id"><span>{{mode(h)}}　·　{{date(h.date)}}　·　{{h.position+1}} / {{h.length}}명</span><div><button @click="discard(h,'stop')" :disabled="busy">중단</button><button class="soft" @click="open({mode:'resume',id:h.id})" :disabled="busy">이어서 응대 →</button></div></div></section>
+  <div class="home-summary"><div><small>완료한 근무</small><strong>{{shifts.length}}<em>회</em></strong></div><div><small>응대한 고객 · 근무 기준</small><strong>{{visits.length}}<em>명</em></strong></div><div><small>최근 근무 점수</small><strong>{{shifts.length?score(shifts[0].score):'—'}}</strong></div></div>
+  <div class="home-lower">
+   <section class="recent panel"><div class="between"><h2>최근 근무</h2><button @click="go('history')">전체 기록 ↗</button></div>
+    <button class="record" v-for="h in shifts.slice(0,3)" @click="readReport(h.id)"><b>{{date(h.date)}}</b><span>{{score(h.score)}} · {{grade(h)}}　→</span></button>
+    <p class="first-record" v-if="!shifts.length">첫 근무를 마치면 이곳에서 상담 결과를 확인할 수 있어요.</p>
+   </section>
+   <button class="practice-link" @click="go('practice')"><span><b>개별 연습</b><small>집중해서 연습할 상담을 고르세요.</small></span><span aria-hidden="true">↗</span></button>
+  </div>
+  <div class="foot">{{aiReady?'생성형 AI 연결 설정 있음':'로컬 훈련 모드'}} · {{account?'계정에 기록 저장':'이 브라우저에 연결된 게스트 기록'}}</div>
+  <details class="budget" v-if="usage"><summary>오늘의 서버 사용량　{{usage.used}} / {{usage.limit}}회</summary>입력 {{usage.input}} 토큰 · 출력 {{usage.output}} 토큰 · 음성 {{usage.speech}}자 · {{usage.estimate!=null?'예상 비용 '+Number(usage.estimate).toFixed(4)+' / '+(Number(usage.cap)||'상한 없음'):'단가 미설정'}}</details>
+ </template>
+ <template v-else-if="view==='glossary'">
+  <section class="shelf-head"><div><h1>금융 용어사전</h1><p class="sub">창구에서 들은 낯선 표현을 찾아보세요.</p></div>
+    <button class="solid" v-if="active" @click="go('home');open()">진행 중인 창구로 돌아가기 →</button><span v-else class="shelf-count">공공데이터 {{entries.length}}건</span></section>
+  <div v-if="termError" class="panel">용어를 불러오지 못했어요. <button class="soft" @click="loadTerms">다시 불러오기</button></div>
+  <p v-else-if="termLoading" role="status">사전 불러오는 중…</p>
+  <section v-else class="book">
+    <div class="book-search"><input type="search" placeholder="예금자보호제도, 가산금리, 보이스피싱" aria-label="용어명과 설명 검색" v-model="termQuery" maxlength="90" @input="pickTopic(topic)"><button @click="termQuery='';pickTopic('전체')">초기화</button></div>
+    <div class="filters"><button v-for="group in topics" :aria-pressed="topic===group" @click="pickTopic(group)">{{group}}</button></div>
+    <div class="book-wrap" v-if="currentTerm">
+      <div class="panel term-list"><small aria-live="polite">검색 결과 {{results.length}}건</small>
+        <div :key="topic+'-'+termQuery"><button v-for="entry in results.slice(0,displayCount)" :key="entry.key" :aria-pressed="entry.key===currentTerm.key" @click="picked=entry.key">{{entry.title}}<span>›</span></button>
+        <button class="soft" v-if="results.length>displayCount" @click="displayCount+=30">더 보기 ＋</button></div>
+      </div>
+      <article class="panel term-info"><span class="pill">{{currentTerm.topic}}</span><h2>{{currentTerm.title}}</h2>
+        <p>{{currentTerm.description}}</p>
+        <footer><a :href="sourceLink(currentTerm)" target="_blank" rel="noopener noreferrer">{{currentTerm.organization}} · 원자료 ↗</a>
+          <small>자료 기준일 {{currentTerm.as_of}}　·　공공데이터포털</small>
+          <small>기관별 설명과 당시 기준을 담고 있어요. 현재 금리·한도·거래 조건은 해당 기관에서 확인하세요.</small>
+        </footer>
+      </article>
+    </div>
+    <div v-else class="panel empty">일치하는 표현이 없어요. 분야를 전체로 바꾸거나 낱말을 짧게 입력해 보세요.</div>
+  </section>
+ </template>
+ <template v-else-if="view==='practice'">
+  <div class="shelf-head"><div><h1>개별 연습</h1><p class="sub">한 고객을 집중적으로 응대해 보세요. 개별 연습은 근무 성적과 따로 기록해요.</p></div><span class="shelf-count">{{catalog.length}}개 상황</span></div>
+  <div class="filters"><button v-for="group in ['전체', ...categories]" :aria-pressed="category===group" @click="category=group">{{group}}</button></div>
+  <button v-if="active" class="solid" @click="prepare()">진행 중인 상담 이어가기 →</button>
+  <p class="note" v-if="active">연습을 시작하면 진행 중인 상담은 자동으로 보관돼요. 홈에서 이어갈 수 있어요.</p>
+  <div class="grid"><button class="record" v-for="c in visibleCases" :disabled="busy" @click="prepare({mode:'practice',key:c.key})"><div><small>{{c.category}}</small><b>{{c.title}}</b></div><span>↗</span></button></div>
+ </template>
+ <template v-else-if="view==='prepare'">
+  <section class="prep studio-prep">
+   <div class="guide-cover"><div><small>{{mode(pending)}} 안내</small><h1>{{pending.mode==='demo'?'발표 시연을 준비하세요':'첫 고객을 맞이하기 전'}}</h1><p>자리에 앉아 오늘의 근무를 준비하세요.<br>고객이 기다리는 동안, 먼저 말을 건네도 좋아요.</p></div></div>
+   <div class="guide-body">
+    <section class="brief"><h2>상담은 이렇게 진행돼요</h2>
+     <ol>
+      <li><div><h3>인사를 건네고 용건을 들어요</h3><p>누군가는 곧장 질문하고, 누군가는 통장만 꺼내 놓아요. 잠시 기다리는 고객에게는 “오늘 어떤 일로 오셨어요?”라고 시작해 보세요.</p></div></li>
+      <li><div><h3>내 말로 설명해요</h3><p>눌러서 말한 뒤 받아쓴 문장을 확인하고 보내세요. 어려운 질문을 만나면 힌트를 펼쳐 둔 채 답하거나 상담 자료에서 조건을 확인할 수 있어요.</p></div></li>
+      <li><div><h3>고객이 무엇을 이해했는지 확인해요</h3><p>다음에 할 일을 함께 정하고 상담을 마쳐요. 보고서에서는 내 발언과 평가 근거를 살펴보고 아쉬운 질문부터 다시 연습할 수 있어요.</p></div></li>
+     </ol><button class="soft" @click="tutorial">처음부터 안내 보기</button>
+     <div class="prep-tip"><b>채점은 어떻게 하나요?</b><p>상황에 맞는 질문과 정확한 안내, 다음 행동을 평가해요. 고객이 이해한 내용을 말로 확인해 보세요. 힌트를 써도 점수는 그대로예요.</p></div>
+    </section>
+    <section class="call-sheet"><div class="between"><h2>호출 준비</h2><span class="queue-symbol" aria-hidden="true">◉</span></div>
+     <p v-if="active">현재 상담은 보관하고 새 창구를 열어요.</p>
+     <p v-if="pending.mode==='demo'">발표 시연 · ① 송금을 재촉하는 고객 → ② 최고금리를 오해한 고객. 첫 대사와 순서만 고정하고 실제 답변을 평가해요.</p>
+     <p v-else>{{pending.mode==='practice'?'선택한 상황에서 고객 한 분을 만나요.':'대기 순서에 따라 여러 고객을 차례로 만나요.'}}</p>
+     <label v-if="pending.mode==='shift'">근무 고객 수<select v-model.number="pending.count"><option v-for="n in 8" :value="n">{{n}}명</option></select></label>
+     <label v-if="pending.mode!=='demo'">상담 난이도<select v-model="pending.level"><option v-for="(v,k) in levels" :value="k">{{v}}</option></select></label>
+     <label>응대 방식<select v-model="pending.answerMode"><option value="free">직접 말하기 · 입력</option><option value="choice">선택지 연습</option></select></label>
+     <small>{{pending.answerMode==='choice'?'세 문장 중 하나를 고른 뒤 수정하거나 직접 답해도 돼요.':'마이크로 받아쓰거나 키보드로 직접 답해요.'}}</small>
+     <label>창구 환경음<select v-model="ambient"><option :value="false">끄기</option><option :value="true">작게 켜기</option></select></label>
+     <label>고객 음성<select v-model="sound"><option :value="true">켜기</option><option :value="false">끄기</option></select></label>
+     <label>읽기 속도<select v-model.number="pace"><option :value="0.9">느리게</option><option :value="1">보통</option><option :value="1.08">빠르게</option></select></label>
+     <div v-if="sound" class="voice-check"><small>고객별 자동 음성</small><p v-if="cloudSpeech">서버 지정 음성 · 고객 대사를 Azure Speech에서 읽어요.</p><template v-else><p>여성　{{voiceFor(0)?.name || '확인된 음성 없음'}}</p><p>남성　{{voiceFor(1)?.name || '확인된 음성 없음'}}</p><small v-if="!voiceFor(0)||!voiceFor(1)">음성이 없는 고객은 자막으로 시작해요. 창구에서 기기 음성을 직접 고를 수 있어요.</small></template></div>
+     <details v-if="sound && !cloudSpeech && voices.length" class="sound-prefs"><summary>기기 음성 들어보고 지정하기</summary>
+      <div v-for="[group,label,face] in [['female','여성',0],['male','남성',1]]">
+       <label>{{label}} 고객<select :value="groupVoices[group] || ''" @change="assignVoice(group,$event.target.value)"><option value="">자동 선택</option><option v-for="v in voices" :value="v.voiceURI">{{v.name}}</option></select></label>
+       <button class="soft" :disabled="!voiceFor(face)" @click="sampleVoice(face)">{{label}} 고객 샘플 듣기</button>
+      </div></details>
+     <button class="solid" :disabled="busy" @click="open(pending)">고객 호출하기 →</button>
+     <small>실제 계좌번호나 개인정보는 입력하지 마세요.</small>
+     <small v-if="aiReady||cloudSpeech">AI·서버 음성을 켜면 대화나 고객 대사가 외부 서비스로 전송됩니다.</small>
+    </section>
+   </div>
+  </section>
+ </template>
+ <template v-else-if="view==='desk'&&active">
+  <div class="section compact"><h1>{{mode(active)}} <span class="muted" v-if="active.length>1">{{active.position+1}} / {{active.length}}</span></h1>
+  </div>
+  <div class="desk-layout">
+   <aside class="shift-sheet" aria-label="상담 진행">
+   <div class="call-no"><small>지금 진행 중</small><strong>{{ticket}}</strong><p>{{active.mode==='demo'?(active.position===0?'보이스피싱 의심 이체':'적금 최고금리 오해'):mode(active)}}</p><div class="counter-dots" aria-hidden="true"><i v-for="n in active.length" :class="{served:n<=active.position+1}"></i></div><small>전체 {{active.length}}명 중 {{active.position+1}}번째</small></div>
+   <div class="reading" :data-level="active.resolved?3:active.understanding==='일부 확인'?2:active.understanding==='확인 전'?0:1"><div class="reading-head"><small>고객 이해도</small><span class="level-badge">{{active.resolved?'이해':active.understanding==='일부 확인'?'고민':active.understanding==='확인 전'?'시작 전':'혼란'}}</span></div><b>{{active.understanding}}</b><div class="meter" :class="{warning:expression===1}"><span class="gauge-fill" aria-hidden="true"></span><i v-for="n in 3" :class="{on:n<=(active.resolved?3:active.understanding==='일부 확인'?2:active.understanding==='확인 전'?0:1)}"></i></div><div class="gauge-scale" aria-hidden="true"><span>혼란</span><span>고민</span><span>이해</span></div><small>{{levels[active.level]}} · {{active.answerMode==='choice'?'선택지':'직접 응대'}}</small></div>
+   <div class="flow-guide"><small>응대 흐름</small><ol><li><b>듣기</b><span>용건과 사정 먼저 묻기</span></li><li><b>설명</b><span>고객 상황에 맞춘 조건</span></li><li><b>확인</b><span>고객의 말로 다음 행동</span></li></ol></div>
+   <div class="manage"><button @click="ambient=!ambient" :aria-pressed="ambient">환경음 {{ambient?'켜짐':'꺼짐'}}</button><button :disabled="busy" @click="discard(active,'pause')">잠시 보관</button><button :disabled="busy||arrival" v-if="active.mode==='shift'&&!client.report" @click="replaceClient">다른 고객 호출</button><button :disabled="busy" class="danger" @click="discard(active,'stop')">진행 중단</button></div></aside>
+  <div class="workspace immersive" :key="active.position">
+   <section class="stage" :class="{playing:speaking}">
+    <div class="counter">
+      <img class="edge" aria-hidden="true" src="/static/training/empty.webp" alt="">
+      <transition name="face"><img class="face" :key="picture" :src="picture" :alt="client.name+' 고객이 창구 맞은편에 앉아 있습니다.'"></transition>
+      <transition name="arrive"><button class="waiting-counter" v-if="arrival" @click="seated"><span>대기 번호 {{ticket}}번 고객님, 이쪽으로 오세요.　 ›</span></button></transition>
+      <div v-if="leaving" class="exit-counter">상담을 마친 고객이 자리를 떠났어요.</div>
+      <span class="ticket">호출 {{ticket}}</span>
+      <div class="face-preload" hidden aria-hidden="true"><img v-for="n in 3" :key="client.portrait+'-'+n" :src="'/static/training/people/'+client.portrait+'-'+(n-1)+'.webp'" alt=""></div>
+    </div>
+    <div v-show="!arrival&&!leaving" class="utterance" aria-live="polite" :key="client.events.length+'-'+!!client.report">
+     <div class="identity"><h2>{{client.name}} 고객</h2>
+      <small>{{client.report?.outcome || (active.resolved?'이해한 내용을 확인했어요':mood)}}</small>
+      <span class="live">{{client.report?'상담 완료':speaking?'말하는 중':'상담 중'}}</span>
+      <span class="eq" v-if="speaking&&!client.report" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+     </div>
+     <blockquote :key="latest.text">{{client.report?.last || latest.text}}</blockquote>
+    </div>
+    <div class="log" v-show="showLog" ref="log">
+     <div class="line" v-for="(e,i) in client.events" :class="e.role"><small>{{e.silent?'창구 상황':e.role==='banker'?'나':client.name}} <span v-if="e.engine">· {{e.engine}}</span></small><p>{{e.text}}</p></div>
+    </div>
+    <details class="voice"><summary>고객 목소리 설정</summary>
+      <p class="voice-status" role="status" v-if="voiceNotice">{{voiceNotice}}</p>
+      <select :disabled="listening||busy||arrival" aria-label="한국어 목소리" v-model="voiceId" @change="stop();playLast(true)">
+       <option value="">자동 추천 · {{voiceLabel}}</option>
+       <option v-for="v in voices" :value="v.voiceURI">{{v.name}}</option>
+      </select>
+      <select :disabled="listening||busy||arrival" aria-label="읽기 속도" v-model.number="pace" @change="stop();playLast(true)">
+       <option value="0.9">느리게</option><option value="1">보통</option><option value="1.08">빠르게</option>
+      </select>
+      <small>설정을 바꾸면 현재 대사를 들려드려요.</small>
+    </details>
+    <div class="between"><button @click="toggleSound" :disabled="listening||busy||arrival" :aria-pressed="sound">고객 음성 {{sound?'켜짐':'꺼짐'}}</button><button :disabled="listening||busy||arrival" @click="playLast(true)">{{speaking?'정지 ■':'다시 듣기 ▷'}}</button><button :aria-expanded="showLog" @click="showLog=!showLog">{{showLog?"기록 닫기":"상담 기록 열기"}}</button></div>
+   </section>
+   <section class="panel desk">
+    <div class="between"><h2 class="console-title">{{client.report?'상담 결과':active.choices.length&&!arrival?'빠른 응대 선택':'내 응답'}}</h2><button @click="materials" :disabled="busy">자료 열기 ↗</button></div>
+    <div class="progress-line" v-if="waiting" role="status">{{waiting}}<i></i></div>
+    <div v-if="failedOp" class="recover">현재 대화와 답변은 그대로예요. <button class="soft" :disabled="busy" @click="step(failedOp)">다시 시도</button><button v-if="ai" @click="ai=false;step(failedOp)" :disabled="busy">로컬로 계속하기</button></div>
+    <div class="response-area" v-if="!client.report">
+
+     <div class="compose">
+     <div class="suggest" v-if="active.choices.length && !arrival"><button v-for="(answer,i) in active.choices" @click="draft=answer" :disabled="busy||listening" :aria-pressed="draft===answer"><b>{{i+1}}</b>{{answer}}</button></div>
+     <transition name="badge"><span class="draft-badge" v-if="draftRestored&&draft" role="status">↺ 작성하던 답변을 이어서 불러왔어요</span></transition>
+     <textarea aria-label="행원 답변" placeholder="고객에게 건넬 답변을 적어주세요" v-model="draft" :disabled="busy||arrival" maxlength="800" @keydown.ctrl.enter.prevent="send" @input="draftRestored=false"></textarea>
+     <div class="between"><button class="soft mic" :class="{recording:listening}" @click="mic" :disabled="busy||arrival">{{listening?'■ 듣는 중 · 종료':micFailed?'↻ 마이크 다시 시도':'◉ 눌러서 말하기'}}</button><button class="solid" :disabled="busy||!draft.trim()||arrival||listening" @click="send">답변 전송 ↑</button></div>
+     <p class="note" role="status">{{arrival?'고객을 호출하고 있어요.':micNote || '받아쓴 내용을 확인하고 전송하세요. Ctrl + Enter'}} <span v-if="draftSaved"> · 이 탭에 임시 저장됨</span></p>
+     <button class="finish" @click="step('finish')" :disabled="busy||listening||!client.can_finish">{{active.resolved?'고객 이해 확인 · 상담 마치기 →':'상담 마치기 →'}}</button>
+    </div>
+    </div>
+    <div class="compose" v-else><h2>{{client.report.outcome}} · {{score(client.report.score)}}</h2>
+     <p class="sub" v-if="client.report.hidden">고객의 사정 · {{client.report.hidden}}</p>
+     <button class="solid" :disabled="busy" @click="step('next')">{{active.position+1===active.length?'보고서 보기':'다음 고객 호출'}} →</button>
+    </div>
+   </section>
+  </div>
+     <aside class="hint-side" v-if="!client.report"><div class="tool-head"><h2>상담 도우미</h2></div><p v-if="!hintOpen" class="tool-intro">다음 질문이 떠오르지 않을 때 열어보세요.</p><button aria-controls="coach-panel" :aria-expanded="hintOpen" @click="toggleHint"><span>{{ai?'AI 힌트':'상담 힌트'}} {{hintOpen?'접기 −':'펼치기 +'}}</span><span class="no-penalty">감점 없음 · 응대 가이드</span></button>
+      <div v-if="hintOpen" id="coach-panel"> <section v-if="coachKey===hintKey && coach" style="padding:18px 0;line-height:1.75;overflow-wrap:anywhere">
+   <small>{{coach.source}} · 고객에게 전달되지 않아요</small>
+   <p v-if="ai && coach.source==='기본 코치'">AI 힌트를 사용할 수 없어 기본 힌트를 보여드려요.</p>
+   <h3>{{coach.tip}}</h3><p v-if="coach.reason" class="sub">{{coach.reason}}</p>
+   <details  style="padding:14px;border:1px solid #aac6bc;border-radius:12px">
+     <summary style="cursor:pointer">말문이 막히면 예시 보기</summary>
+     <p>“{{coach.example}}”</p>
+   </details>
+   <small>연습용 제안이에요. 상품 조건은 상담 자료에서 확인하세요.</small>
+ </section>
+<p v-else role="status">{{hintError || '힌트를 준비하고 있어요…'}}</p></div>
+      <section class="term-suggest"><button aria-controls="term-suggest-list" :aria-expanded="showTerms" :disabled="suggestLoading||arrival" @click="suggestTerms">{{suggestLoading?'용어를 찾고 있어요…':showTerms?'추천 용어 닫기 −':'추천 용어 보기 +'}}</button>
+       <div v-if="showTerms" id="term-suggest-list" aria-live="polite">
+        <small v-if="suggestion.basis">{{suggestion.latest?'고객의 마지막 말':'고객이 앞서 한 말'}}에서 찾은 용어 · “{{suggestion.basis}}”</small>
+        <section v-for="t in suggestion.terms" :key="t.key"><b>{{t.title}}</b><p>{{t.description}}</p>
+         <a :href="sourceLink(t)" target="_blank" rel="noopener noreferrer">{{t.organization}} · {{t.as_of}} ↗</a> <button type="button" @click="lookUp(t.title)">사전에서 보기</button></section>
+        <p v-if="!suggestion.terms.length">{{suggestion.note}}</p>
+        <small>정답이 아닌 참고 용어예요. 고객에게는 내 말로 풀어서 설명해 보세요.</small>
+       </div>
+       <p v-else-if="termsOpen && suggestError" role="status">{{suggestError}}</p>
+      </section>
+      <details class="lexicon" ref="lexicon" open><summary>금융 용어 찾기</summary>
+       <input type="search" aria-label="금융 용어" placeholder="금리, 환매, 상환…" v-model="word" maxlength="90">
+       <small v-if="termError">기본 풀이만 표시 중이에요. <button @click="loadTerms">다시 불러오기</button></small>
+       <small v-else>{{termLoading?'사전 불러오는 중…':'공공데이터 금융 용어 '+entries.length+'건 검색'}}</small>
+       <div :key="word"><section v-for="term in terms" :key="term.key"><b>{{term.title}}</b><p>{{term.description}}</p>
+        <a v-if="term.source_id" :href="sourceLink(term)" target="_blank" rel="noopener noreferrer">{{term.organization}} · {{term.as_of}} ↗</a><small v-else>뱅크롤플 · 쉬운 풀이</small></section>
+        <p v-if="!terms.length">더 짧은 단어로 검색해 보세요.</p>
+        <small>자료 기준일의 설명이에요. 실제 거래 조건은 별도 확인하세요.</small></div>
+      </details>
+      <details class="demo-hint" v-if="active.mode==='demo'"><summary>발표자 메모 보기</summary><p>{{active.position===0?'연락 경위 → 송금 보류 → 공식 경로 확인':'기본·최고금리 → 우대조건 → 고객의 말로 확인'}}</p></details>
+     </aside>  </div>
+ </template>
+ <template v-else-if="view==='history'">
+  <div class="shelf-head"><div><h1>훈련 기록</h1><p class="sub">상담 보고서를 열어 내 답변을 다시 살펴보세요.</p></div><span class="shelf-count">최근 {{history.length}}건</span></div>
+  <div class="metrics" v-if="shifts.length" style="margin-bottom:18px">
+   <div><small>응대한 고객</small><strong>{{visits.length}}명</strong></div>
+   <div><small>숨은 사정 발견</small><strong>{{visits.filter(r=>r.revealed).length}}회</strong></div>
+   <div><small>다음 행동 합의</small><strong>{{visits.filter(r=>r.outcome==='다음 행동 합의').length}}회</strong></div>
+  </div><div class="panel" v-if="growth.length"><h2>최근 근무에서 다시 볼 항목</h2>
+   <p class="sub">창구 근무 중 부분 충족·미충족이 잦은 항목이에요. 판단 보류는 제외했어요.</p>
+   <div class="stat" v-for="g in growth"><b>{{g.title}}</b><progress :value="g.missed" :max="g.total"></progress><span>{{g.total}}회 중 {{g.missed}}회</span></div>
+  </div>
+  <div class="section"><h2>지난 보고서</h2></div>
+  <div class="empty" v-if="!history.length"><h2>첫 보고서가 들어올 자리예요</h2><p>고객 응대를 마치면 점수와 실제 발언이 함께 기록돼요.</p><button class="soft" @click="prepare()">{{active?'상담 이어가기':'근무 준비하기'}} →</button></div>
+  <div class="history-entry" v-for="h in history" :key="h.id"><button class="record" @click="readReport(h.id)"><div><small>{{date(h.date)}}</small><b>{{mode(h)}} {{h.mode!=='shift'?'· '+h.rows[0].title:''}}</b></div><span>{{score(h.score)}} · {{grade(h)}}　→</span></button><button class="danger" @click="discard(h,'delete')" :disabled="busy">삭제</button></div>
+ </template>
+ <template v-else-if="view==='report'&&report">
+  <div class="section compact"><h1>{{mode(report)}} 보고서</h1><button @click="go('history')">전체 기록 ↗</button></div>
+  <div class="metrics"><div><small>{{report.held?'잠정 점수':'종합 점수'}}</small><strong>{{score(report.score)}}</strong></div><div><small>응대 등급</small><strong>{{grade(report)}}</strong></div><div><small>{{report.mode==='shift'?'직전 근무 대비':'훈련 방식'}}</small><strong>{{report.mode==='shift'?delta:mode(report)}}</strong></div></div>
+  <p class="note">교육용 점수 · {{row.common?.length?'상황별 기준 60점과 대화 역량 40점을 합산합니다. ':''}}충족은 배점 전부, 부분 충족은 절반, 미충족은 0점이에요. 고객별 백분율을 평균합니다. 보류는 점수에서 제외하고 등급을 유보합니다. 로컬 평가는 표현 유사도를 사용합니다.</p>
+  <div class="choices"><button v-for="(r,i) in report.rows" :class="{focus:i===selected}" @click="selected=i"><small>{{r.name}} · {{score(r.score)}}</small><b>{{r.title}}</b></button></div>
+  <article :key="selected" class="panel">
+   <div class="between"><h2>{{row.outcome}}</h2><span class="pill">{{row.engine}} 평가</span></div>
+   <p class="sub" v-if="row.hidden">{{row.style}} 고객 · {{row.revealed?'확인한':'드러나지 않은'}} 사정 “{{row.hidden}}”</p>
+   <p class="note" v-if="row.persona">{{row.persona}} · {{levels[row.level]}} · {{row.answer_mode==='choice'?'선택지':'직접 응대'}}</p>
+   <div class="highlights">
+    <section v-if="row.strength"><small>가장 잘한 응대 · {{row.strength.title}}</small><blockquote>“{{row.strength.answer}}”</blockquote><p>{{row.strength.why}}</p></section>
+    <section v-if="row.retry"><small>다음에 바꿔볼 응대 · {{row.retry.title}}</small><blockquote>“{{row.retry.answer}}”</blockquote><p>{{row.retry.why}}</p><p><b>다시 말한다면</b>　{{row.retry.example}}</p><button class="soft" :disabled="busy" @click="replay(row.retry.n)">이 장면 재도전 ↻</button></section>
+   </div>
+   <div v-if="row.comparison" class="comparison"><h3>같은 질문, 두 번의 답변</h3>
+    <p>이전 · {{row.comparison.answer}}</p><p>이번 · {{row.transcript[row.comparison.n-1].text}}</p>
+    <small>상담 전체 점수 {{score(row.comparison.score)}} → {{score(row.score)}}</small>
+   </div>
+   <p class="note" v-if="active">재도전하면 진행 중인 상담은 자동으로 보관돼요.</p>
+   <details class="result" v-for="(t,i) in [...row.items,...(row.common||[])]" :open="i===0">
+    <summary><span class="tag" :class="{ok:t.verdict==='충족'}">{{t.verdict}}</span>{{t.title}} <small v-if="t.weight"> · {{t.weight}}점</small></summary>
+    <p class="sub">{{t.why}}</p>
+    <p v-if="t.reply" class="teachback"><b>이 답변을 들은 고객</b>　“{{t.reply}}”</p>
+    <div class="evidence"><div><small>고객</small><p>{{t.question}}</p><small>내 답변 · {{t.n}}번째 발화</small><p>{{t.answer}}</p></div>
+     <div><small>{{row.engine==='AI'?'인용 구절':'훈련 참고 구절'}}</small><p>{{t.doc?.text||'확인 가능한 인용이 없습니다.'}}</p><small>{{t.doc?.source}} {{t.doc?.date}}</small></div></div>
+    <p class="example" v-if="t.example!==t.answer"><b>{{t.verdict==='충족'?'다른 표현':'다시 말한다면'}}</b> {{t.example}}</p>
+    <button class="soft" :disabled="busy" @click="replay(t.n)">이 질문부터 다시 응대 ↻</button>
+   </details>
+   <details class="result"><summary>전체 대화 · 장면 선택</summary><div class="line" v-for="e in row.transcript"><small>{{e.role==='banker'?'나':'고객'}}</small><p>{{e.text}}</p><button v-if="e.role==='banker'" :disabled="busy" @click="replay(e.n)">이 답변 다시 하기 ↻</button></div></details>
+   <details class="result"><summary>참고 문서와 출처</summary><doc-list :docs="row.docs"></doc-list></details>
+  </article>
+ </template>
+<footer class="layout-footer"><span>뱅크롤플 · 상담 훈련실</span><a :href="compact?'?design=studio':'?design=classic'">{{compact?'기본 화면':'간결한 화면'}} ↗</a></footer>
+</main>
+<dialog ref="modal" @close="password='';confirmation='';showPassword=false;error=''"><div class="between"><h2>{{modal==='tour'?'창구 이용 안내':modal==='docs'?'상담 자료':join?'가입':'로그인'}}</h2><button @click="$refs.modal.close()">닫기 ×</button></div>
+ <doc-list v-if="modal==='docs'" :docs="docs"></doc-list>
+ <section v-else-if="modal==='tour'" class="tour"><div class="tour-scene"><span>뱅크롤플 은행　 /　 첫 근무</span></div><small>STEP 0{{tipIndex+1}}　 /　 03</small><h2>{{guide[tipIndex][0]}}</h2><p>{{guide[tipIndex][1]}}</p><div class="between"><button @click="endTour">건너뛰기</button><button class="solid" @click="tipIndex===2?endTour():tipIndex++">{{tipIndex===2?'안내 마치기':'다음 →'}}</button></div></section>
+ <form v-else @submit.prevent="auth(join?'join':'login')">
+  <p class="sub">게스트도 바로 연습할 수 있어요. 로그인하면 여러 기기에서 장기 기록을 볼 수 있어요. 게스트 기록은 따로 남아요.</p>
+  <label>아이디<input required autocomplete="username" maxlength="150" v-model="username"></label>
+  <label>비밀번호<input required :type="showPassword?'text':'password'" :autocomplete="join?'new-password':'current-password'" :minlength="join?8:1" maxlength="128" v-model="password"></label>
+  <label v-if="join">비밀번호 확인<input required :type="showPassword?'text':'password'" autocomplete="new-password" minlength="8" maxlength="128" v-model="confirmation"></label>
+  <small v-if="join">비밀번호는 8자 이상으로 입력해 주세요.</small><button type="button" @click="showPassword=!showPassword">{{showPassword?'비밀번호 숨기기':'비밀번호 보기'}}</button>
+  <p v-if="error" role="alert">{{error}}</p>
+  <div class="between"><button type="button" @click="join=!join;error=''">{{join?'로그인으로':'계정 만들기'}}</button><button class="solid" :disabled="busy">{{join?'가입':'로그인'}}</button></div>
+ </form>
+</dialog>
+</div>
+{% endverbatim %}
+<script src="{% static 'training/vue.global.prod.js' %}"></script>
+<script src="{% static 'training/desk.js' %}?v=43"></script>
+</body></html>
